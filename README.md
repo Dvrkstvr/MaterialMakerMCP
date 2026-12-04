@@ -1,0 +1,92 @@
+# MaterialMakerMCP
+
+An [MCP](https://modelcontextprotocol.io) server that gives AI agents precise, programmatic control over [Material Maker](https://www.materialmaker.org/) — the open-source procedural PBR material authoring tool — so materials can be designed as node graphs and exported as engine-ready textures (Unity URP/HDRP/3D, Godot, Unreal, Blender).
+
+## Why
+
+Material Maker's `.ptex` project files are plain JSON node graphs, and its node library (`.mmg` files) carries full schemas for ~400 node types. This server edits those graphs directly — with validation against the real node definitions — and uses Material Maker itself (run from source via Godot) to render and export the textures. No GUI interaction required.
+
+## Tools
+
+| Tool | Purpose |
+| --- | --- |
+| `mm_list_node_types` | Search the ~400 available node types |
+| `mm_describe_node_type` | Inputs/outputs/parameters (ranges, defaults, enums) of a type |
+| `mm_list_export_targets` | Export profiles (`Unity/URP`, `Godot/Godot 4 Standard`, ...) |
+| `mm_create_material` | New `.ptex` with a default PBR Material node |
+| `mm_read_material` | Nodes, connections and issues of a project |
+| `mm_add_node` / `mm_remove_node` | Graph editing |
+| `mm_set_params` | Set node parameters (validated) |
+| `mm_connect` / `mm_disconnect` | Wire ports (validated, replaces existing input wires) |
+| `mm_validate` | Static checks on the graph |
+| `mm_export_material` | Render + export textures via Material Maker CLI |
+| `mm_render_node_preview` | Render ANY node's output to a PNG image (returned inline) — inspect intermediate steps while building |
+
+## Setup
+
+Requirements: Node 18+, git, Windows (paths/scripts assume it; the TS code itself is portable).
+
+```powershell
+git clone https://github.com/Dvrkstvr/MaterialMakerMCP.git
+cd MaterialMakerMCP
+npm install
+npm run build
+powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
+```
+
+`setup.ps1` vendors two things into `vendor/` (gitignored):
+
+1. **Material Maker source** (master / 1.8) — cloned from GitHub.
+2. **Godot 4.7.2** (console build) — downloaded from the official GitHub releases.
+
+It then applies `patches/parse_args_cli_fix.patch` and runs Godot once with `--import`.
+
+### Why run Material Maker from source?
+
+The official packaged `material_maker.exe` **segfaults on CLI export** (`--export-material`) on some machines — the export starts GPU compute work inside `_ready()`, before the render loop runs. Both the 1.7 and 1.8 builds crash this way regardless of `--rendering-driver`. The bundled patch defers the export by a few frames, which is only possible when running the project from source through Godot. (The GUI is unaffected; this is a CLI-only crash.)
+
+## Claude Code / Claude Desktop registration
+
+`.mcp.json` in a project (or `claude mcp add`):
+
+```json
+{
+  "mcpServers": {
+    "material-maker": {
+      "command": "node",
+      "args": ["E:/repos/MaterialMakerMCP/dist/index.js"]
+    }
+  }
+}
+```
+
+## Configuration (env vars)
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `MM_SOURCE_DIR` | `vendor/material-maker` | Material Maker source checkout |
+| `GODOT_EXE` | `vendor/godot/Godot_v4.7.2-stable_win64_console.exe` | Godot binary |
+| `MM_NODES_DIR` | `<MM_SOURCE_DIR>/addons/material_maker/nodes` | `.mmg` node library |
+| `GODOT_EXTRA_ARGS` | _(empty)_ | e.g. `--rendering-driver d3d12` |
+| `MM_EXPORT_TIMEOUT_MS` | `180000` | Export timeout |
+
+## Typical agent workflow
+
+1. `mm_create_material` → new `.ptex`
+2. `mm_list_node_types` / `mm_describe_node_type` → find the right generators/filters
+3. `mm_add_node`, `mm_connect`, `mm_set_params` → build the graph
+4. `mm_render_node_preview` → check intermediate outputs visually
+5. `mm_export_material` with `target: "Unity/URP"`, `output_dir: <project>/Assets/Materials/...`
+
+## `.ptex` cheat sheet
+
+- Top level: `{ connections, nodes, type: "graph", ... }`
+- Node: `{ name, type, node_position, parameters }`
+- Material node inputs: `0 albedo, 1 metallic, 2 roughness, 3 emission, 4 normal, 5 ao, 6 depth, 7 opacity, 8 sss`
+- Colors: `{ "r":1,"g":1,"b":1,"a":1,"type":"Color" }`
+- Gradients: `{ "type":"Gradient","interpolation":1,"points":[{ "pos":0,"r":0,"g":0,"b":0,"a":1 }, ...] }`
+- Enum parameters store the 0-based option index
+
+## License
+
+MIT for this server. Material Maker is MIT © Rodolphe Suescun and contributors.

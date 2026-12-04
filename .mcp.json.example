@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "material-maker": {
+      "command": "node",
+      "args": ["E:/repos/MaterialMakerMCP/dist/index.js"]
+    }
+  }
+}
