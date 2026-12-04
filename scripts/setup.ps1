@@ -25,14 +25,16 @@ if (-not (Test-Path $godotExe)) {
     Remove-Item $zip
 }
 
-# 3. Apply the CLI-export crash fix
+# 3. Apply the CLI-export crash fix (cmd /c avoids PS stderr->error wrapping)
 Push-Location $mm
-$applied = git apply --check (Join-Path $root "patches\parse_args_cli_fix.patch") 2>$null; $ok = $?
-if ($ok) {
-    git apply (Join-Path $root "patches\parse_args_cli_fix.patch")
-    Write-Host "Patch applied."
+$patch = Join-Path $root "patches\parse_args_cli_fix.patch"
+cmd /c "git apply --reverse --check `"$patch`" 2>nul"
+if ($LASTEXITCODE -eq 0) {
+    Write-Host "Patch already applied."
 } else {
-    Write-Host "Patch already applied or does not apply cleanly (continuing)."
+    cmd /c "git apply `"$patch`" 2>nul"
+    if ($LASTEXITCODE -eq 0) { Write-Host "Patch applied." }
+    else { throw "Could not apply patches\parse_args_cli_fix.patch to $mm" }
 }
 Pop-Location
 
@@ -46,6 +48,7 @@ if (-not (Test-Path (Join-Path $mm ".godot"))) {
 Write-Host "Running test export..."
 $out = Join-Path $env:TEMP "mm-mcp-setup-test"
 New-Item -ItemType Directory -Force $out | Out-Null
-& $godotExe --path $mm --export-material -t "Unity/URP" -o $out --size 256 (Join-Path $mm "material_maker\examples\bricks.ptex")
+# NB: use --target, not -t (Godot consumes -t itself and MM never sees it)
+& $godotExe --path $mm --export-material --target "Unity/URP" -o $out --size 256 (Join-Path $mm "material_maker\examples\bricks.ptex")
 Get-ChildItem $out
 Write-Host "Setup complete. Point your MCP client at: node $root\dist\index.js (after npm run build)."

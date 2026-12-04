@@ -62,7 +62,9 @@ export async function runExport(opts: {
     mmSourceDir,
     ...godotExtraArgs,
     "--export-material",
-    "-t",
+    // Use the long flag: Godot itself consumes "-t" (--always-on-top), so the
+    // short form never reaches Material Maker's argument parser.
+    "--target",
     opts.target ?? "Unity/URP",
     "-o",
     outAbs,
