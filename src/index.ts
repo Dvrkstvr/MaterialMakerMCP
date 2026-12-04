@@ -18,6 +18,7 @@ import {
   validate,
 } from "./ptex.js";
 import { renderNodePreview, runExport } from "./exporter.js";
+import { addPreset, addSlider, listControls, setControl } from "./controls.js";
 
 const server = new McpServer({
   name: "materialmaker-mcp",
@@ -183,6 +184,81 @@ server.tool(
   async ({ path: file }) => {
     const issues = validate(loadPtex(file));
     return text(issues.length ? issues : "No issues found.");
+  }
+);
+
+const linkSchema = z.object({
+  node: z.string(),
+  param: z.string(),
+});
+
+server.tool(
+  "mm_add_slider",
+  "Add a named slider (Material Maker 'remote' linked_control) that drives one or more node parameters at once — e.g. a 'Puddles' slider linked to several blend amounts. Shows up in MM's Parameters panel. The initial value is written into every linked parameter.",
+  {
+    path: z.string(),
+    label: z.string().describe("Slider label shown in the GUI, e.g. 'Puddles'"),
+    links: z.array(linkSchema).min(1).describe("Node parameters this slider drives"),
+    value: z.number().optional().describe("Initial value (default: current value of the first link)"),
+    remote_node: z.string().default("controls").describe("Name of the remote node holding the controls (created if missing)"),
+  },
+  async ({ path: file, label, links, value, remote_node }) => {
+    const graph = loadPtex(file);
+    const { paramName, warnings } = addSlider(graph, { remoteName: remote_node, label, links, value });
+    savePtex(file, graph);
+    return text({ remote: remote_node, control: paramName, label, warnings });
+  }
+);
+
+server.tool(
+  "mm_add_preset_control",
+  "Add a preset dropdown (Material Maker 'remote' config_control): each named preset assigns values to a set of node parameters (like the brick-pattern presets in MM's examples). The first preset (or 'apply') is applied immediately.",
+  {
+    path: z.string(),
+    label: z.string(),
+    configurations: z
+      .record(z.array(z.object({ node: z.string(), param: z.string(), value: z.unknown() })))
+      .describe('e.g. {"Dry": [{"node":"blend_0","param":"amount","value":0}], "Wet": [...]}'),
+    apply: z.string().optional().describe("Preset to apply now (default: the first one)"),
+    remote_node: z.string().default("controls"),
+  },
+  async ({ path: file, label, configurations, apply, remote_node }) => {
+    const graph = loadPtex(file);
+    const { paramName, warnings } = addPreset(graph, {
+      remoteName: remote_node,
+      label,
+      configurations: configurations as Record<string, { node: string; param: string; value: unknown }[]>,
+      apply,
+    });
+    savePtex(file, graph);
+    return text({ remote: remote_node, control: paramName, label, warnings });
+  }
+);
+
+server.tool(
+  "mm_set_control",
+  "Set a slider value or select a preset (by label, widget name, preset name or index) and propagate it to all linked node parameters. Use this instead of mm_set_params for controls, then re-export for new textures.",
+  {
+    path: z.string(),
+    control: z.string().describe("Control label (e.g. 'Puddles') or widget name (e.g. 'param0')"),
+    value: z.union([z.number(), z.string()]).describe("Slider: number. Preset: name or index."),
+    remote_node: z.string().default("controls"),
+  },
+  async ({ path: file, control, value, remote_node }) => {
+    const graph = loadPtex(file);
+    const result = setControl(graph, remote_node, control, value);
+    savePtex(file, graph);
+    return text(result);
+  }
+);
+
+server.tool(
+  "mm_list_controls",
+  "List all sliders and preset dropdowns defined in a .ptex project, with current values and what they drive.",
+  { path: z.string() },
+  async ({ path: file }) => {
+    const controls = listControls(loadPtex(file));
+    return text(controls.length ? controls : "No controls defined. Add one with mm_add_slider or mm_add_preset_control.");
   }
 );
 

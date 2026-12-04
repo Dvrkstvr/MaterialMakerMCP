@@ -19,6 +19,10 @@ Material Maker's `.ptex` project files are plain JSON node graphs, and its node 
 | `mm_set_params` | Set node parameters (validated) |
 | `mm_connect` / `mm_disconnect` | Wire ports (validated, replaces existing input wires) |
 | `mm_validate` | Static checks on the graph |
+| `mm_add_slider` | Substance-style slider (remote node) driving several parameters at once |
+| `mm_add_preset_control` | Preset dropdown: each option assigns a batch of parameter values |
+| `mm_set_control` | Move a slider / pick a preset and propagate values to linked nodes |
+| `mm_list_controls` | List all sliders/presets with current values and links |
 | `mm_export_material` | Render + export textures via Material Maker CLI |
 | `mm_render_node_preview` | Render ANY node's output to a PNG image (returned inline) — inspect intermediate steps while building |
 
@@ -76,7 +80,10 @@ The official packaged `material_maker.exe` **segfaults on CLI export** (`--expor
 2. `mm_list_node_types` / `mm_describe_node_type` → find the right generators/filters
 3. `mm_add_node`, `mm_connect`, `mm_set_params` → build the graph
 4. `mm_render_node_preview` → check intermediate outputs visually
-5. `mm_export_material` with `target: "Unity/URP"`, `output_dir: <project>/Assets/Materials/...`
+5. `mm_add_slider` (e.g. a "Puddles" slider over blend amounts) for one-knob variation
+6. `mm_export_material` with `target: "Unity/URP"`, `output_dir: <project>/Assets/Materials/...` — re-export per slider value for baked variants
+
+Note: controls exist at authoring time; engine exports are baked textures. For runtime-dynamic effects, export the masks via `export` nodes and do the blend in your own engine shader.
 
 ## `.ptex` cheat sheet
 
