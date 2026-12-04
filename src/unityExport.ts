@@ -26,11 +26,17 @@ export interface DynamicSlider {
    */
   source?: "property" | "vertex_r" | "vertex_g" | "vertex_b" | "vertex_a";
   /**
-   * Blend through the exported height maps: the variant reveals where its
-   * height exceeds the base, giving crisp "crumbled edge" transitions instead
-   * of a uniform crossfade. Requires depth connected on the Material node.
+   * Blend through the exported height maps, giving crisp "crumbled edge"
+   * transitions instead of a uniform crossfade. Requires depth connected on
+   * the Material node. Note: Material Maker's depth maps are white-is-deep.
    */
   height_blend?: boolean;
+  /**
+   * With height_blend: "recessed" (default) reveals the variant's deepest
+   * parts first (damage, wear, puddles); "raised" reveals its proudest parts
+   * first (moss, snow). Both are exact at slider 0 and 1.
+   */
+  height_mode?: "recessed" | "raised";
 }
 
 export interface UnityDynamicResult {
@@ -206,7 +212,12 @@ const VERTEX_CHANNEL: Record<string, string> = {
   vertex_a: "a",
 };
 
-function generateShader(name: string, sets: SetInfo[], channels: Set<string>): string {
+function generateShader(
+  name: string,
+  sets: SetInfo[],
+  channels: Set<string>,
+  surface: { metallic: number; smoothness: number }
+): string {
   const sliders = sets.slice(1);
   const hasNormal = channels.has("normal");
   const hasMs = channels.has("metal_smoothness");
@@ -238,7 +249,9 @@ function generateShader(name: string, sets: SetInfo[], channels: Set<string>): s
     props.push(`        _Mask${s.key}("${s.key} Mask", 2D) = "white" {}`);
     decls.push(`            TEXTURE2D(_Mask${s.key});`);
     const label = src === "property" ? s.label ?? s.key : `${s.label ?? s.key} (x vertex ${VERTEX_CHANNEL[src].toUpperCase()})`;
-    props.push(`        _${s.key}("${label}", Range(0, 1)) = ${src === "property" ? 0 : 1}`);
+    // Vertex-driven sliders also default to 0: meshes without painted colors
+    // report COLOR = (1,1,1,1), which would otherwise apply the variant everywhere.
+    props.push(`        _${s.key}("${label}", Range(0, 1)) = 0`);
     cbuffer.push(`float _${s.key};`);
     if (s.slider?.height_blend && hasHeight) {
       props.push(`        _${s.key}HeightDepth("${s.label ?? s.key} Height Blend Depth", Range(0.01, 1)) = 0.2`);
@@ -246,11 +259,16 @@ function generateShader(name: string, sets: SetInfo[], channels: Set<string>): s
     }
   }
 
+  // Unity requires a sampler named after a texture (sampler_<TextureName>)
+  // or an inline filter+wrap name; a free name like "smp" fails to compile.
+  const SMP = "sampler_AlbedoBase";
+
   const sampleSet = (s: SetInfo) => {
-    const lines = [`                half4 albedo_${s.key} = SAMPLE_TEXTURE2D(_Albedo${s.key}, smp, uv);`];
-    if (hasMs) lines.push(`                half4 ms_${s.key} = SAMPLE_TEXTURE2D(_MetalSmooth${s.key}, smp, uv);`);
-    if (hasNormal) lines.push(`                half3 nrm_${s.key} = UnpackNormal(SAMPLE_TEXTURE2D(_Normal${s.key}, smp, uv));`);
-    if (hasHeight) lines.push(`                half h_${s.key} = SAMPLE_TEXTURE2D(_Height${s.key}, smp, uv).r;`);
+    const lines = [`                half4 albedo_${s.key} = SAMPLE_TEXTURE2D(_Albedo${s.key}, ${SMP}, uv);`];
+    if (hasMs) lines.push(`                half4 ms_${s.key} = SAMPLE_TEXTURE2D(_MetalSmooth${s.key}, ${SMP}, uv);`);
+    if (hasNormal) lines.push(`                half3 nrm_${s.key} = UnpackNormal(SAMPLE_TEXTURE2D(_Normal${s.key}, ${SMP}, uv));`);
+    // Material Maker depth convention: white = deep.
+    if (hasHeight) lines.push(`                half d_${s.key} = SAMPLE_TEXTURE2D(_Height${s.key}, ${SMP}, uv).r;`);
     return lines.join("\n");
   };
 
@@ -259,21 +277,27 @@ function generateShader(name: string, sets: SetInfo[], channels: Set<string>): s
     const src = s.slider?.source ?? "property";
     const weightExpr =
       src === "property" ? `_${s.key}` : `IN.color.${VERTEX_CHANNEL[src]} * _${s.key}`;
-    blendLines.push(`                half w${s.key} = saturate(SAMPLE_TEXTURE2D(_Mask${s.key}, smp, uv).r * ${weightExpr});`);
+    blendLines.push(`                half w${s.key} = saturate(SAMPLE_TEXTURE2D(_Mask${s.key}, ${SMP}, uv).r * ${weightExpr});`);
     if (s.slider?.height_blend && hasHeight) {
-      // Height-aware blend: the variant appears first where it stands proud
-      // of the base surface, with _HeightDepth controlling edge softness.
+      const mode = s.slider.height_mode ?? "recessed";
+      // Height-aware reveal, exact at w=0 and w=1 (for _HeightDepth <= 1):
+      // "recessed" reveals the variant's deepest parts first (damage, wear),
+      // "raised" its proudest parts first (moss, snow). relief is 0..1 with
+      // 1 = reveals first.
       blendLines.push(`                {`);
-      blendLines.push(`                    half ma = max(h_Base + (1.0 - w${s.key}), h_${s.key} + w${s.key}) - _${s.key}HeightDepth;`);
-      blendLines.push(`                    half b1 = max(h_Base + (1.0 - w${s.key}) - ma, 0.0);`);
-      blendLines.push(`                    half b2 = max(h_${s.key} + w${s.key} - ma, 0.0);`);
-      blendLines.push(`                    w${s.key} = b2 / max(b1 + b2, 0.0001);`);
+      blendLines.push(
+        mode === "recessed"
+          ? `                    half relief${s.key} = d_${s.key};`
+          : `                    half relief${s.key} = 1.0 - d_${s.key};`
+      );
+      blendLines.push(`                    half t${s.key} = w${s.key} * 2.0 - (1.0 - relief${s.key});`);
+      blendLines.push(`                    w${s.key} = saturate((t${s.key} - 0.5) / _${s.key}HeightDepth + 0.5);`);
       blendLines.push(`                }`);
     }
     blendLines.push(`                albedo = lerp(albedo, albedo_${s.key}, w${s.key});`);
     if (hasMs) blendLines.push(`                ms = lerp(ms, ms_${s.key}, w${s.key});`);
     if (hasNormal) blendLines.push(`                nrm = normalize(lerp(nrm, nrm_${s.key}, w${s.key}));`);
-    if (hasHeight) blendLines.push(`                h_Base = lerp(h_Base, h_${s.key}, w${s.key});`);
+    if (hasHeight) blendLines.push(`                d_Base = lerp(d_Base, d_${s.key}, w${s.key});`);
   }
 
   return `// Generated by MaterialMakerMCP — runtime-dynamic material "${name}"
@@ -330,7 +354,7 @@ ${needVertexColor ? "                half4  color       : TEXCOORD6;" : ""}
             };
 
 ${decls.join("\n")}
-            SAMPLER(smp);
+            SAMPLER(sampler_AlbedoBase);
 
             CBUFFER_START(UnityPerMaterial)
             ${cbuffer.join("\n            ")}
@@ -360,7 +384,7 @@ ${needVertexColor ? "                OUT.color = IN.color;" : ""}
 ${sets.map(sampleSet).join("\n")}
 
                 half4 albedo = albedo_Base;
-${hasMs ? "                half4 ms = ms_Base;" : "                half4 ms = half4(0, 0, 0, 0.5);"}
+${hasMs ? "                half4 ms = ms_Base;" : `                half4 ms = half4(${surface.metallic.toFixed(3)}, 0, 0, ${surface.smoothness.toFixed(3)}); // from the Material node's metallic/roughness`}
 ${hasNormal ? "                half3 nrm = nrm_Base;" : "                half3 nrm = half3(0, 0, 1);"}
 
 ${blendLines.join("\n")}
@@ -408,6 +432,12 @@ ${blendLines.join("\n")}
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Shadows.hlsl"
 
+            // Identical UnityPerMaterial in every pass keeps the shader
+            // SRP-Batcher compatible.
+            CBUFFER_START(UnityPerMaterial)
+            ${cbuffer.join("\n            ")}
+            CBUFFER_END
+
             float3 _LightDirection;
 
             struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; };
@@ -443,6 +473,10 @@ ${blendLines.join("\n")}
             #pragma vertex vert
             #pragma fragment frag
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+
+            CBUFFER_START(UnityPerMaterial)
+            ${cbuffer.join("\n            ")}
+            CBUFFER_END
 
             struct Attributes { float4 positionOS : POSITION; };
             struct Varyings { float4 positionHCS : SV_POSITION; };
@@ -604,11 +638,22 @@ export async function exportUnityDynamic(opts: {
     }
   }
 
-  // Resolve texture GUIDs: prefer MM-written .meta, else write our own.
+  // Resolve texture GUIDs: prefer MM-written .meta (keep its GUID), but
+  // normalize the importer settings to the channel's kind — MM writes height
+  // maps as sRGB, which breaks linear sampling in the shader.
   function ensureGuid(file: string, kind: "color" | "linear" | "normal"): string {
     const meta = `${file}.meta`;
     const existing = readGuidFromMeta(meta);
-    if (existing) return existing;
+    if (existing) {
+      let content = fs.readFileSync(meta, "utf-8");
+      const srgb = kind === "color" ? 1 : 0;
+      const type = kind === "normal" ? 1 : 0;
+      const patched = content
+        .replace(/^(\s*sRGBTexture:)\s*\d+/m, `$1 ${srgb}`)
+        .replace(/^(\s*textureType:)\s*\d+/m, `$1 ${type}`);
+      if (patched !== content) fs.writeFileSync(meta, patched, "utf-8");
+      return existing;
+    }
     const guid = guidFor(path.relative(outDir, file));
     fs.writeFileSync(meta, textureMeta(guid, kind), "utf-8");
     return guid;
@@ -630,15 +675,30 @@ export async function exportUnityDynamic(opts: {
     });
   }
 
+  // Surface fallbacks for graphs without metallic/roughness maps: use the
+  // Material node's own scalar parameters.
+  const matNode = graph.nodes.find((n) => n.type === "material");
+  const metallic = typeof matNode?.parameters.metallic === "number" ? matNode.parameters.metallic : 0;
+  const roughness = typeof matNode?.parameters.roughness === "number" ? matNode.parameters.roughness : 1;
+  const surface = { metallic, smoothness: 1 - roughness };
+
+  for (const s of opts.sliders) {
+    if (s.source && s.source !== "property") {
+      warnings.push(
+        `Slider "${s.control}" is vertex-driven; its material property defaults to 0 — set _${pascal(s.control)} to 1 after painting vertex colors (unpainted meshes report white).`
+      );
+    }
+  }
+
   // Shader + material.
   const shaderName = `${pascal(name)}Dynamic`;
   const shaderFile = path.join(outDir, `${shaderName}.shader`);
-  fs.writeFileSync(shaderFile, generateShader(shaderName, sets, channels), "utf-8");
+  fs.writeFileSync(shaderFile, generateShader(shaderName, sets, channels, surface), "utf-8");
   const shaderGuid = guidFor(`${name}/shader`);
   fs.writeFileSync(`${shaderFile}.meta`, shaderMeta(shaderGuid), "utf-8");
 
   const floats = sets.slice(1).flatMap((s) => {
-    const list = [{ prop: `_${s.key}`, value: s.slider?.source && s.slider.source !== "property" ? 1 : 0 }];
+    const list = [{ prop: `_${s.key}`, value: 0 }];
     if (s.slider?.height_blend && channels.has("height")) list.push({ prop: `_${s.key}HeightDepth`, value: 0.2 });
     return list;
   });

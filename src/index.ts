@@ -308,6 +308,10 @@ server.tool(
             .boolean()
             .default(false)
             .describe("Blend through height maps for crisp edges (needs depth connected on the Material node)"),
+          height_mode: z
+            .enum(["recessed", "raised"])
+            .default("recessed")
+            .describe("recessed: deepest parts reveal first (damage, wear, puddles); raised: proudest parts first (moss, snow)"),
         })
       )
       .min(1)
@@ -323,7 +327,7 @@ server.tool(
 
 server.tool(
   "mm_render_node_preview",
-  "Render one node's output to a PNG (small by default) and return it as an image, to inspect intermediate results while building a graph.",
+  "Render one node's output to a PNG (small by default) and return it as an image, to inspect intermediate results while building a graph. Known limitation: a node with its Buffer parameter enabled (e.g. normal_map param4) may render flat in previews; disable the buffer or preview its input instead (baked exports are unaffected).",
   {
     path: z.string(),
     node: z.string(),

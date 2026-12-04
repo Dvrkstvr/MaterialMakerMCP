@@ -195,7 +195,9 @@ export function connect(
   }
   const fromType = fromDef?.outputs[fromPort]?.type;
   const toType = toDef?.inputs[toPort]?.type;
-  const colorKinds = new Set(["rgba", "greyscale", "rgb", "any"]);
+  // Material Maker auto-converts between color and greyscale port types
+  // ("f" is its greyscale/float port type), so none of these warrant a warning.
+  const colorKinds = new Set(["rgba", "greyscale", "rgb", "f", "any"]);
   if (fromType && toType && fromType !== toType) {
     if (!(colorKinds.has(fromType) && colorKinds.has(toType))) {
       warnings.push(
