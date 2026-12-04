@@ -75,38 +75,46 @@ export async function runExport(opts: {
     ptexAbs,
   ];
 
-  const stdout = await new Promise<string>((resolve, reject) => {
-    const child = spawn(godotExe, args, { stdio: ["ignore", "pipe", "pipe"] });
-    let buf = "";
-    const timer = setTimeout(() => {
-      child.kill();
-      reject(new Error(`Export timed out after ${exportTimeoutMs} ms. Output so far:\n${buf.slice(-2000)}`));
-    }, exportTimeoutMs);
-    child.stdout.on("data", (d) => (buf += d.toString()));
-    child.stderr.on("data", (d) => (buf += d.toString()));
-    child.on("error", (e) => {
-      clearTimeout(timer);
-      reject(new Error(`Failed to start Godot (${godotExe}): ${e.message}`));
-    });
-    child.on("close", (code, signal) => {
-      clearTimeout(timer);
-      if (signal || (code !== 0 && code !== null)) {
-        reject(
-          new Error(
-            `Godot exited with ${signal ?? `code ${code}`} (a crash here usually means the GPU export path failed). Output tail:\n${buf.slice(-2000)}`
-          )
-        );
-      } else {
-        resolve(buf);
-      }
-    });
-  });
+  const { stdout, crash } = await new Promise<{ stdout: string; crash: string | null }>(
+    (resolve, reject) => {
+      const child = spawn(godotExe, args, { stdio: ["ignore", "pipe", "pipe"] });
+      let buf = "";
+      const timer = setTimeout(() => {
+        child.kill();
+        reject(new Error(`Export timed out after ${exportTimeoutMs} ms. Output so far:\n${buf.slice(-2000)}`));
+      }, exportTimeoutMs);
+      child.stdout.on("data", (d) => (buf += d.toString()));
+      child.stderr.on("data", (d) => (buf += d.toString()));
+      child.on("error", (e) => {
+        clearTimeout(timer);
+        reject(new Error(`Failed to start Godot (${godotExe}): ${e.message}`));
+      });
+      child.on("close", (code, signal) => {
+        clearTimeout(timer);
+        const bad = signal ?? (code !== 0 && code !== null ? `code ${code}` : null);
+        resolve({ stdout: buf, crash: bad ? String(bad) : null });
+      });
+    }
+  );
 
   const after = listFilesRecursive(outAbs);
   const files: string[] = [];
   for (const [file, mtime] of after) {
     const prev = before.get(file);
     if (prev === undefined || mtime > prev) files.push(file);
+  }
+
+  // Godot sometimes takes an access violation during engine teardown, AFTER
+  // the export finished and the files were written ("Done" printed). Treat
+  // that as success with a warning; only fail when nothing was produced.
+  if (crash) {
+    if (files.length > 0) {
+      warnings.push(`Godot crashed on exit (${crash}) after writing the export; the output files are usable.`);
+    } else {
+      throw new Error(
+        `Godot exited with ${crash} and produced no files (a crash here usually means the GPU export path failed). Output tail:\n${stdout.slice(-2000)}`
+      );
+    }
   }
 
   if (!stdout.includes("Exporting Material") && !stdout.includes("Saving additional export")) {

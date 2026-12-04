@@ -63,7 +63,7 @@ const result = await exportUnityDynamic({
   name: "concrete_damage",
   size: 128,
   sliders: [
-    { control: "Damage", mask_node: mask.name, mask_port: 2, source: "vertex_r", height_blend: true },
+    { control: "Damage", mask_node: mask.name, mask_port: 2, source: "vertex_r", height_blend: true, growth_node: mask.name, growth_port: 1 },
   ],
 });
 
@@ -78,4 +78,5 @@ const mat = fs.readFileSync(result.material, "utf-8");
 const missing = (mat.match(/m_Texture: \{fileID: 0\}/g) ?? []).length;
 console.log("mat texture refs without guid:", missing, "(expect 0)");
 console.log("vertex color plumbed:", shader.includes("IN.color.r") && shader.includes("COLOR"));
-console.log("height blend present:", shader.includes("HeightDepth"));
+console.log("growth reveal present:", shader.includes("_GrowthDamage") && shader.includes("_DamageSoftness"));
+console.log("cbuffer count (expect 3):", (shader.match(/CBUFFER_START\(UnityPerMaterial\)/g) ?? []).length);

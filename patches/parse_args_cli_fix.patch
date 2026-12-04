@@ -1,5 +1,5 @@
 diff --git a/parse_args.gd b/parse_args.gd
-index 47e5720..ef276be 100644
+index 47e5720..dbea976 100644
 --- a/parse_args.gd
 +++ b/parse_args.gd
 @@ -11,6 +11,10 @@ static func name_to_lower(s : String) -> String:
@@ -13,7 +13,18 @@ index 47e5720..ef276be 100644
  	var website_materials : Array = []
  	var export_list : PackedStringArray = PackedStringArray()
  	for f : String in files:
-@@ -126,6 +130,8 @@ func _ready():
+@@ -93,6 +97,10 @@ func export_files(files, output_dir, target, target_file, image_size) -> void:
+ 			gen.queue_free()
+ 	if not export_list.is_empty():
+ 		print(",\n".join(export_list))
++	# MaterialMakerMCP patch: let render/export threads settle before quitting;
++	# reduces access-violation crashes during engine teardown.
++	for _i in range(10):
++		await get_tree().process_frame
+ 	get_tree().quit()
+ 
+ func _ready():
+@@ -126,6 +134,8 @@ func _ready():
  					if image_size < 0:
  						show_error("ERROR: incorrect size "+OS.get_cmdline_args()[i])
  						return

@@ -37,6 +37,18 @@ export interface DynamicSlider {
    * first (moss, snow). Both are exact at slider 0 and 1.
    */
   height_mode?: "recessed" | "raised";
+  /**
+   * Node whose output is a soft GROWTH mask (1 = patch centre, 0 = patch
+   * edge). When set, the slider reveals by growth instead of depth: patches
+   * grow outward from their centres as the slider rises. Better than
+   * height_blend for variants with tall features (rebar, debris) that a
+   * depth-first reveal would draw last, showing the layer as a pattern.
+   * Keep the HARD mask on the graph's own blend nodes so the baked variant
+   * textures stay crisp; this mask should be soft/graded. Takes precedence
+   * over height_blend (the base height still breaks up the growth front).
+   */
+  growth_node?: string;
+  growth_port?: number;
 }
 
 export interface UnityDynamicResult {
@@ -202,6 +214,7 @@ interface SetInfo {
   label?: string; // slider label (sets other than base)
   textures: Partial<Record<(typeof CHANNELS)[number]["suffix"], string>>; // file paths
   maskFile?: string;
+  growthFile?: string;
   slider?: DynamicSlider;
 }
 
@@ -253,7 +266,12 @@ function generateShader(
     // report COLOR = (1,1,1,1), which would otherwise apply the variant everywhere.
     props.push(`        _${s.key}("${label}", Range(0, 1)) = 0`);
     cbuffer.push(`float _${s.key};`);
-    if (s.slider?.height_blend && hasHeight) {
+    if (s.slider?.growth_node) {
+      props.push(`        _Growth${s.key}("${s.key} Growth Mask", 2D) = "white" {}`);
+      decls.push(`            TEXTURE2D(_Growth${s.key});`);
+      props.push(`        _${s.key}Softness("${s.label ?? s.key} Growth Softness", Range(0.01, 1)) = 0.2`);
+      cbuffer.push(`float _${s.key}Softness;`);
+    } else if (s.slider?.height_blend && hasHeight) {
       props.push(`        _${s.key}HeightDepth("${s.label ?? s.key} Height Blend Depth", Range(0.01, 1)) = 0.2`);
       cbuffer.push(`float _${s.key}HeightDepth;`);
     }
@@ -278,7 +296,19 @@ function generateShader(
     const weightExpr =
       src === "property" ? `_${s.key}` : `IN.color.${VERTEX_CHANNEL[src]} * _${s.key}`;
     blendLines.push(`                half w${s.key} = saturate(SAMPLE_TEXTURE2D(_Mask${s.key}, ${SMP}, uv).r * ${weightExpr});`);
-    if (s.slider?.height_blend && hasHeight) {
+    if (s.slider?.growth_node) {
+      // Growth reveal: patches grow outward from the growth mask's centres
+      // (1 = centre) as the drive rises; the base height roughens the front.
+      blendLines.push(`                {`);
+      blendLines.push(`                    half g${s.key} = SAMPLE_TEXTURE2D(_Growth${s.key}, ${SMP}, uv).r;`);
+      blendLines.push(
+        hasHeight
+          ? `                    half front${s.key} = g${s.key} + 0.25 * (0.5 - d_Base);`
+          : `                    half front${s.key} = g${s.key};`
+      );
+      blendLines.push(`                    w${s.key} = saturate((front${s.key} - (1.0 - w${s.key})) / _${s.key}Softness);`);
+      blendLines.push(`                }`);
+    } else if (s.slider?.height_blend && hasHeight) {
       const mode = s.slider.height_mode ?? "recessed";
       // Height-aware reveal, exact at w=0 and w=1 (for _HeightDepth <= 1):
       // "recessed" reveals the variant's deepest parts first (damage, wear),
@@ -620,8 +650,21 @@ export async function exportUnityDynamic(opts: {
         fileBase: maskBase,
       });
       set.maskFile = file;
-    } else {
+    } else if (!s.growth_node) {
       warnings.push(`Slider "${s.control}" has no mask_node: it will blend the whole surface uniformly.`);
+    }
+    if (s.growth_node) {
+      const growthBase = `${name}_${key.toLowerCase()}_growth`;
+      const baseState: PtexGraph = structuredClone(graph);
+      for (const x of opts.sliders) setControl(baseState, x.remote_node ?? "controls", x.control, x.base_value ?? 0);
+      const { file } = await exportNodePng(baseState, {
+        node: s.growth_node,
+        port: s.growth_port ?? 0,
+        size,
+        outputDir: outDir,
+        fileBase: growthBase,
+      });
+      set.growthFile = file;
     }
     sets.push(set);
   }
@@ -673,6 +716,12 @@ export async function exportUnityDynamic(opts: {
       prop: `_Mask${set.key}`,
       guid: set.maskFile ? ensureGuid(set.maskFile, "linear") : undefined,
     });
+    if (set.slider?.growth_node) {
+      texEnvs.push({
+        prop: `_Growth${set.key}`,
+        guid: set.growthFile ? ensureGuid(set.growthFile, "linear") : undefined,
+      });
+    }
   }
 
   // Surface fallbacks for graphs without metallic/roughness maps: use the
@@ -699,7 +748,8 @@ export async function exportUnityDynamic(opts: {
 
   const floats = sets.slice(1).flatMap((s) => {
     const list = [{ prop: `_${s.key}`, value: 0 }];
-    if (s.slider?.height_blend && channels.has("height")) list.push({ prop: `_${s.key}HeightDepth`, value: 0.2 });
+    if (s.slider?.growth_node) list.push({ prop: `_${s.key}Softness`, value: 0.2 });
+    else if (s.slider?.height_blend && channels.has("height")) list.push({ prop: `_${s.key}HeightDepth`, value: 0.2 });
     return list;
   });
   const matFile = path.join(outDir, `${shaderName}.mat`);

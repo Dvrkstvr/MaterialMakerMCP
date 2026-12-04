@@ -312,6 +312,13 @@ server.tool(
             .enum(["recessed", "raised"])
             .default("recessed")
             .describe("recessed: deepest parts reveal first (damage, wear, puddles); raised: proudest parts first (moss, snow)"),
+          growth_node: z
+            .string()
+            .optional()
+            .describe(
+              "Node outputting a SOFT growth mask (1 = patch centre, 0 = edge): patches grow outward as the slider rises. Use for variants with tall features (rebar, debris) that depth-first reveal would draw last. Keep the hard mask in the graph's blend nodes. Takes precedence over height_blend."
+            ),
+          growth_port: z.number().int().min(0).default(0),
         })
       )
       .min(1)

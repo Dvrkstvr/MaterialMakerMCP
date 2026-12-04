@@ -84,7 +84,7 @@ The official packaged `material_maker.exe` **segfaults on CLI export** (`--expor
 5. `mm_add_slider` (e.g. a "Puddles" slider over blend amounts) for one-knob variation
 6. `mm_export_material` with `target: "Unity/URP"`, `output_dir: <project>/Assets/Materials/...` — re-export per slider value for baked variants
 
-Note: controls exist at authoring time; `mm_export_material` bakes them into static textures. For sliders that keep working **inside Unity** use `mm_export_unity_dynamic`: it bakes the material at slider 0 and 1, exports each slider's mask, and generates a URP shader where the blend happens at runtime — driven by a material property (scripts/animation) or a vertex color channel (paint damage/wear per mesh with Polybrush; the property then acts as a multiplier and defaults to 0, so raise it after painting). `height_blend: true` blends through the exported height maps (`height_mode` "recessed" reveals deepest-first for damage/wear/puddles, "raised" proudest-first for moss/snow); Material Maker's depth convention (white = deep) is handled by the shader. Verified against Unity 6 / URP 17 (ForwardLit + ShadowCaster + DepthOnly, SRP-Batcher compatible). Known limitations: no DepthNormals or Meta pass (SSAO normals and lightmapping fall back), and height maps drive blending only — no parallax.
+Note: controls exist at authoring time; `mm_export_material` bakes them into static textures. For sliders that keep working **inside Unity** use `mm_export_unity_dynamic`: it bakes the material at slider 0 and 1, exports each slider's mask, and generates a URP shader where the blend happens at runtime — driven by a material property (scripts/animation) or a vertex color channel (paint damage/wear per mesh with Polybrush; the property then acts as a multiplier and defaults to 0, so raise it after painting). `height_blend: true` blends through the exported height maps (`height_mode` "recessed" reveals deepest-first for damage/wear/puddles, "raised" proudest-first for moss/snow); Material Maker's depth convention (white = deep) is handled by the shader. For variants with tall features (rebar, debris) that a depth-first reveal would draw last, pass `growth_node` instead: a soft mask (1 = patch centre, 0 = edge) that makes patches grow outward from their centres as the slider rises, with the base height roughening the front — keep the hard mask on the graph's own blend nodes so the baked textures stay crisp. Verified against Unity 6 / URP 17 (ForwardLit + ShadowCaster + DepthOnly, SRP-Batcher compatible). Known limitations: no DepthNormals or Meta pass (SSAO normals and lightmapping fall back), and height maps drive blending only — no parallax.
 
 ## `.ptex` cheat sheet
 
@@ -94,6 +94,8 @@ Note: controls exist at authoring time; `mm_export_material` bakes them into sta
 - Colors: `{ "r":1,"g":1,"b":1,"a":1,"type":"Color" }`
 - Gradients: `{ "type":"Gradient","interpolation":1,"points":[{ "pos":0,"r":0,"g":0,"b":0,"a":1 }, ...] }`
 - Enum parameters store the 0-based option index
+- `sdshow`'s bevel only grows inward from the SDF edge — to make a halo larger than the shape, grow the SDF itself (e.g. `sdf_boolean`/offset) before `sdshow`
+- Godot may crash during engine teardown *after* a successful export; the exporter detects written files and reports success with a warning
 
 ## License
 
