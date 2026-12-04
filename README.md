@@ -25,6 +25,7 @@ Material Maker's `.ptex` project files are plain JSON node graphs, and its node 
 | `mm_list_controls` | List all sliders/presets with current values and links |
 | `mm_export_material` | Render + export textures via Material Maker CLI |
 | `mm_render_node_preview` | Render ANY node's output to a PNG image (returned inline) — inspect intermediate steps while building |
+| `mm_export_unity_dynamic` | **"Engine survival"**: bake base+variant sets per slider, export masks, and generate a URP shader + `.mat` where sliders are runtime material properties or vertex-color channels (vertex-paintable damage), with optional height-based blending |
 
 ## Setup
 
@@ -83,7 +84,7 @@ The official packaged `material_maker.exe` **segfaults on CLI export** (`--expor
 5. `mm_add_slider` (e.g. a "Puddles" slider over blend amounts) for one-knob variation
 6. `mm_export_material` with `target: "Unity/URP"`, `output_dir: <project>/Assets/Materials/...` — re-export per slider value for baked variants
 
-Note: controls exist at authoring time; engine exports are baked textures. For runtime-dynamic effects, export the masks via `export` nodes and do the blend in your own engine shader.
+Note: controls exist at authoring time; `mm_export_material` bakes them into static textures. For sliders that keep working **inside Unity** use `mm_export_unity_dynamic`: it bakes the material at slider 0 and 1, exports each slider's mask, and generates a URP shader where the blend happens at runtime — driven by a material property (scripts/animation) or a vertex color channel (paint damage/wear per mesh with Polybrush). `height_blend: true` uses the exported height maps so reveals happen crevice-first with crisp edges. The generated shader is handwritten URP HLSL (ForwardLit + ShadowCaster + DepthOnly, URP 12+); it has not been auto-tested inside Unity, so check the console on first import.
 
 ## `.ptex` cheat sheet
 

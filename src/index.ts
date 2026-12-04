@@ -19,6 +19,7 @@ import {
 } from "./ptex.js";
 import { renderNodePreview, runExport } from "./exporter.js";
 import { addPreset, addSlider, listControls, setControl } from "./controls.js";
+import { exportUnityDynamic } from "./unityExport.js";
 
 const server = new McpServer({
   name: "materialmaker-mcp",
@@ -280,6 +281,42 @@ server.tool(
       size,
       outputFilePattern: output_file,
     });
+    return text(result);
+  }
+);
+
+server.tool(
+  "mm_export_unity_dynamic",
+  "Export a material as a RUNTIME-DYNAMIC Unity asset ('engine survival'): bakes base + variant texture sets per slider, exports each slider's mask, and generates a URP shader + .mat where every slider is a real material property (or a vertex-color channel for vertex painting, e.g. painted damage). Supports height-based blending for crisp reveal edges. Textures, shader, material and .meta files land in output_dir (put it inside a Unity project's Assets).",
+  {
+    path: z.string(),
+    output_dir: z.string(),
+    sliders: z
+      .array(
+        z.object({
+          control: z.string().describe("Slider label/name on the remote node (mm_list_controls)"),
+          remote_node: z.string().default("controls"),
+          mask_node: z.string().optional().describe("Node whose output is the spatial mask for this slider"),
+          mask_port: z.number().int().min(0).default(0),
+          base_value: z.number().default(0),
+          variant_value: z.number().default(1),
+          source: z
+            .enum(["property", "vertex_r", "vertex_g", "vertex_b", "vertex_a"])
+            .default("property")
+            .describe("Blend driver: material property slider, or a vertex color channel (vertex painting)"),
+          height_blend: z
+            .boolean()
+            .default(false)
+            .describe("Blend through height maps for crisp edges (needs depth connected on the Material node)"),
+        })
+      )
+      .min(1)
+      .max(4),
+    name: z.string().optional().describe("Asset base name (default: ptex file name)"),
+    size: z.number().int().min(16).max(8192).default(1024),
+  },
+  async ({ path: file, output_dir, sliders, name, size }) => {
+    const result = await exportUnityDynamic({ ptexFile: file, outputDir: output_dir, sliders, name, size });
     return text(result);
   }
 );

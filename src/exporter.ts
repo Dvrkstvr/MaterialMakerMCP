@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { exportTimeoutMs, godotExe, godotExtraArgs, mmSourceDir } from "./config.js";
-import { loadPtex, savePtex, addNode, connect, removeNode } from "./ptex.js";
+import { loadPtex, savePtex, addNode, connect, removeNode, PtexGraph } from "./ptex.js";
 
 export interface ExportResult {
   ok: boolean;
@@ -131,9 +131,62 @@ export async function runExport(opts: {
 
 /**
  * Render one node's output to a PNG by exporting a temporary copy of the
- * project where the Material node is removed and an export node is attached
- * to the requested output.
+ * graph where the Material node is removed and an export node is attached
+ * to the requested output. Writes <fileBase>.png into outputDir.
  */
+export async function exportNodePng(
+  graph: PtexGraph,
+  opts: {
+    node: string;
+    port?: number;
+    size?: number;
+    outputDir: string;
+    fileBase: string;
+  }
+): Promise<{ file: string; result: ExportResult }> {
+  const copy = structuredClone(graph);
+  const port = opts.port ?? 0;
+  if (!copy.nodes.some((n) => n.name === opts.node)) {
+    throw new Error(`Node "${opts.node}" not found in the graph`);
+  }
+
+  // Remove exporting nodes so only the requested output is rendered.
+  for (const n of [...copy.nodes]) {
+    if (n.type === "material" || n.type === "export" || n.type === "material_export") {
+      if (n.name !== opts.node) removeNode(copy, n.name);
+    }
+  }
+
+  const exportName = "mcp_node_export";
+  addNode(copy, "export", {
+    name: exportName,
+    params: { suffix: opts.fileBase, format: 0, size: 10 },
+  });
+  connect(copy, opts.node, port, exportName, 0);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mm-mcp-node-"));
+  const tmpPtex = path.join(tmpDir, "node.ptex");
+  savePtex(tmpPtex, copy);
+
+  const result = await runExport({
+    ptexFile: tmpPtex,
+    outputDir: opts.outputDir,
+    size: opts.size ?? 256,
+    outputFilePattern: opts.fileBase,
+  });
+
+  const file = path.join(opts.outputDir, `${opts.fileBase}.png`);
+  if (!fs.existsSync(file)) {
+    const found = result.files.find((f) => f.endsWith(".png"));
+    if (found) return { file: found, result };
+    throw new Error(
+      `Node render produced no PNG. Export output:\n${result.stdoutTail}\nWarnings: ${result.warnings.join("; ")}`
+    );
+  }
+  return { file, result };
+}
+
+/** Render one node's output to a small PNG in a temp dir (preview use case). */
 export async function renderNodePreview(opts: {
   ptexFile: string;
   node: string;
@@ -141,44 +194,12 @@ export async function renderNodePreview(opts: {
   size?: number;
 }): Promise<{ file: string; result: ExportResult }> {
   const graph = loadPtex(opts.ptexFile);
-  const port = opts.port ?? 0;
-  if (!graph.nodes.some((n) => n.name === opts.node)) {
-    throw new Error(`Node "${opts.node}" not found in ${opts.ptexFile}`);
-  }
-
-  // Remove exporting nodes so only the preview is rendered.
-  for (const n of [...graph.nodes]) {
-    if (n.type === "material" || n.type === "export" || n.type === "material_export") {
-      if (n.name !== opts.node) removeNode(graph, n.name);
-    }
-  }
-
-  const previewName = "mcp_preview_export";
-  const { node } = addNode(graph, "export", {
-    name: previewName,
-    params: { suffix: "mcp_preview", format: 0, size: 10 },
-  });
-  void node;
-  connect(graph, opts.node, port, previewName, 0);
-
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mm-mcp-preview-"));
-  const tmpPtex = path.join(tmpDir, "preview.ptex");
-  savePtex(tmpPtex, graph);
-
-  const result = await runExport({
-    ptexFile: tmpPtex,
-    outputDir: tmpDir,
+  return exportNodePng(graph, {
+    node: opts.node,
+    port: opts.port,
     size: opts.size ?? 256,
-    outputFilePattern: "preview",
+    outputDir: tmpDir,
+    fileBase: "mcp_preview",
   });
-
-  const file = path.join(tmpDir, "mcp_preview.png");
-  if (!fs.existsSync(file)) {
-    const found = result.files.find((f) => f.endsWith(".png"));
-    if (found) return { file: found, result };
-    throw new Error(
-      `Preview render produced no PNG. Export output:\n${result.stdoutTail}\nWarnings: ${result.warnings.join("; ")}`
-    );
-  }
-  return { file, result };
 }
